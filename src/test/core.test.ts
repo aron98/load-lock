@@ -339,3 +339,35 @@ test("labelPrefix is trimmed and must be non-empty when present", () => {
     (e: unknown) => e instanceof ProtocolError && e.code === "invalid",
   );
 });
+
+// ------------------------------------------------- restart queue reconciliation
+
+test("journal: waiters are re-queued FIFO by enqueue time with the same requestIds", () => {
+  const { m, advance } = mk();
+  const a = grant(m, A, "op1");
+  const ids = ["agentB", "agentC", "agentD"].map((agentId) => {
+    advance(1_000); // distinct enqueue times
+    return m.acquire({ agentId, opKey: "op1", reason: "wait" }).entry!.requestId;
+  });
+  const [bId, cId] = ids;
+  m.release(a.permitToken!); // B is offered, C and D still wait
+  const oldOffer = offerOf(m, B);
+
+  // Reversed, so that the order can only come from the enqueue times.
+  const journal = m.journalEntries().reverse();
+  const m2 = new Machine(() => m.now(), defaultConfig());
+  const res = m2.restore(journal, () => null);
+  assert.equal(res.queued, 3);
+
+  // The previously offered head gets a fresh offer; its old token is dead.
+  assert.equal(stateOf(m2, bId), "offered");
+  assert.notEqual(offerOf(m2, B), oldOffer);
+  assert.throws(() => m2.claim(oldOffer), (e: unknown) => e instanceof ProtocolError && e.code === "stale_token");
+  const positions = [C, "agentD"].map((agentId) => m2.pending(agentId).queue[0].position);
+  assert.deepEqual(positions, [1, 2]);
+
+  // Re-acquiring the same operation finds the restored request, not a new one.
+  const again = m2.acquire({ agentId: C, opKey: "op1", reason: "wait" });
+  assert.equal(again.state, "queued");
+  assert.equal(again.entry!.requestId, cId);
+});
