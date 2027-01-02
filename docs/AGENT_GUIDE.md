@@ -106,6 +106,11 @@ Notes on the details:
   becomes **paused** — capacity moves on and your request waits until you
   explicitly `rejoin(request_id)`. If you know you can't start in time,
   `decline` instead of letting it expire.
+- **Check that your command can start before you claim a permit** (script
+  exists, right directory, no typo). `acquire` and `wait_for_turn` can claim
+  for you, so check before calling them. A job that fails at startup still
+  releases its permit, and queue order is strict FIFO: your next `acquire`
+  goes behind everyone already waiting.
 
 ### Sleeping until your turn (`wait_for_turn`)
 
